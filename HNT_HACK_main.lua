@@ -1,47 +1,33 @@
 
---[[
-    HNT OPTIMIZER V5
-    LocalScript
-    StarterPlayer > StarterPlayerScripts
-
-    Mức tối ưu: 25% / 50% / 75%
-    - Ẩn hiệu ứng hình ảnh
-    - Ẩn khối trang trí được đánh dấu
-    - Khôi phục trạng thái ban đầu
-    - Menu kéo thả trên điện thoại
-    - Thu nhỏ thành avatar HNT
-]]
+--==================================================
+-- HNT OPTIMIZER V6
+-- LocalScript: StarterPlayerScripts
+--==================================================
 
 local Players = game:GetService("Players")
-local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
 local CollectionService = game:GetService("CollectionService")
 local UserInputService = game:GetService("UserInputService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
-local TAG_NAME = "HNT_Decorative"
-local FOLDER_NAME = "HNT_Decorations"
+local TAG = "HNT_Decorative"
+local FOLDER = "HNT_Decorations"
 
-local selectedPercent = 50
+local LEVELS = {
+    [25] = {effect = 25, blocks = 25, collision = 15},
+    [50] = {effect = 50, blocks = 50, collision = 20},
+    [75] = {effect = 75, blocks = 75, collision = 25},
+}
+
+local selected = 50
 local optimized = false
 local busy = false
 
 local effectStates = {}
-local decorationStates = {}
-
-local function safeGet(object, property)
-    local success, value = pcall(function()
-        return object[property]
-    end)
-
-    if success then
-        return value
-    end
-
-    return nil
-end
+local blockStates = {}
 
 local function safeSet(object, property, value)
     pcall(function()
@@ -49,97 +35,109 @@ local function safeSet(object, property, value)
     end)
 end
 
-local function isEffect(object)
-    return object:IsA("ParticleEmitter")
-        or object:IsA("Trail")
-        or object:IsA("Beam")
-        or object:IsA("Smoke")
-        or object:IsA("Fire")
-        or object:IsA("Sparkles")
-        or object:IsA("Highlight")
-        or object:IsA("PostEffect")
-        or object:IsA("Explosion")
-        or object:IsA("Atmosphere")
-        or object:IsA("Clouds")
+local function safeGet(object, property)
+    local ok, value = pcall(function()
+        return object[property]
+    end)
+    return ok and value or nil
 end
 
-local function isDecoration(object)
-    if object:IsA("BasePart") then
-        return true
-    end
-
-    if object:IsA("Decal") or object:IsA("Texture") then
-        return true
-    end
-
-    return false
+local function isEffect(obj)
+    return obj:IsA("ParticleEmitter")
+        or obj:IsA("Trail")
+        or obj:IsA("Beam")
+        or obj:IsA("Smoke")
+        or obj:IsA("Fire")
+        or obj:IsA("Sparkles")
+        or obj:IsA("Highlight")
+        or obj:IsA("PostEffect")
+        or obj:IsA("Atmosphere")
+        or obj:IsA("Clouds")
 end
 
-local function saveEffect(object)
-    if effectStates[object] then
+local function isSafeBlock(obj)
+    if not obj:IsA("BasePart") then
+        return false
+    end
+
+    if obj:IsA("Terrain") then
+        return false
+    end
+
+    if Player.Character and obj:IsDescendantOf(Player.Character) then
+        return false
+    end
+
+    if obj:FindFirstAncestorOfClass("Tool") then
+        return false
+    end
+
+    if obj:FindFirstAncestorOfClass("Model") then
+        local model = obj:FindFirstAncestorOfClass("Model")
+        if model:FindFirstChildOfClass("Humanoid") then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function saveEffect(obj)
+    if effectStates[obj] ~= nil then
         return
     end
 
     local state = {
-        class = object.ClassName
+        class = obj.ClassName
     }
 
-    if object:IsA("Atmosphere") then
-        state.Density = safeGet(object, "Density")
-        state.Haze = safeGet(object, "Haze")
-        state.Glare = safeGet(object, "Glare")
+    if obj:IsA("Atmosphere") then
+        state.Density = safeGet(obj, "Density")
+        state.Haze = safeGet(obj, "Haze")
+        state.Glare = safeGet(obj, "Glare")
 
-    elseif object:IsA("Clouds") then
-        state.Cover = safeGet(object, "Cover")
-        state.Density = safeGet(object, "Density")
-
-    elseif object:IsA("Explosion") then
-        state.Visible = safeGet(object, "Visible")
+    elseif obj:IsA("Clouds") then
+        state.Cover = safeGet(obj, "Cover")
+        state.Density = safeGet(obj, "Density")
 
     else
-        state.Enabled = safeGet(object, "Enabled")
+        state.Enabled = safeGet(obj, "Enabled")
     end
 
-    effectStates[object] = state
+    effectStates[obj] = state
 end
 
-local function disableEffect(object)
-    saveEffect(object)
+local function hideEffect(obj)
+    saveEffect(obj)
 
-    if object:IsA("Atmosphere") then
-        safeSet(object, "Density", 0)
-        safeSet(object, "Haze", 0)
-        safeSet(object, "Glare", 0)
+    if obj:IsA("Atmosphere") then
+        safeSet(obj, "Density", 0)
+        safeSet(obj, "Haze", 0)
+        safeSet(obj, "Glare", 0)
 
-    elseif object:IsA("Clouds") then
-        safeSet(object, "Cover", 0)
-        safeSet(object, "Density", 0)
-
-    elseif object:IsA("Explosion") then
-        safeSet(object, "Visible", false)
+    elseif obj:IsA("Clouds") then
+        safeSet(obj, "Cover", 0)
+        safeSet(obj, "Density", 0)
 
     else
-        safeSet(object, "Enabled", false)
+        safeSet(obj, "Enabled", false)
     end
 end
 
 local function restoreEffects()
-    for object, state in pairs(effectStates) do
-        if object and object.Parent then
+    for obj, state in pairs(effectStates) do
+        if obj and obj.Parent then
             if state.class == "Atmosphere" then
-                safeSet(object, "Density", state.Density)
-                safeSet(object, "Haze", state.Haze)
-                safeSet(object, "Glare", state.Glare)
+                safeSet(obj, "Density", state.Density)
+                safeSet(obj, "Haze", state.Haze)
+                safeSet(obj, "Glare", state.Glare)
 
             elseif state.class == "Clouds" then
-                safeSet(object, "Cover", state.Cover)
-                safeSet(object, "Density", state.Density)
-
-            elseif state.class == "Explosion" then
-                safeSet(object, "Visible", state.Visible)
+                safeSet(obj, "Cover", state.Cover)
+                safeSet(obj, "Density", state.Density)
 
             else
-                safeSet(object, "Enabled", state.Enabled)
+                safeSet(obj, "Enabled", state.Enabled)
             end
         end
     end
@@ -147,60 +145,32 @@ local function restoreEffects()
     table.clear(effectStates)
 end
 
-local function saveDecoration(object)
-    if decorationStates[object] then
+local function saveBlock(obj)
+    if blockStates[obj] ~= nil then
         return
     end
 
-    local state = {}
-
-    if object:IsA("BasePart") then
-        state.LocalTransparencyModifier =
-            object.LocalTransparencyModifier
-
-        state.CastShadow = object.CastShadow
-
-    elseif object:IsA("Decal") or object:IsA("Texture") then
-        state.Transparency = object.Transparency
-    end
-
-    decorationStates[object] = state
+    blockStates[obj] = {
+        transparency = obj.LocalTransparencyModifier,
+        shadow = obj.CastShadow
+    }
 end
 
-local function hideDecoration(object)
-    saveDecoration(object)
-
-    if object:IsA("BasePart") then
-        object.LocalTransparencyModifier = 1
-        object.CastShadow = false
-
-    elseif object:IsA("Decal") or object:IsA("Texture") then
-        object.Transparency = 1
-    end
+local function hideBlock(obj)
+    saveBlock(obj)
+    obj.LocalTransparencyModifier = 1
+    obj.CastShadow = false
 end
 
-local function restoreDecorations()
-    for object, state in pairs(decorationStates) do
-        if object and object.Parent then
-            if object:IsA("BasePart") then
-                if state.LocalTransparencyModifier ~= nil then
-                    object.LocalTransparencyModifier =
-                        state.LocalTransparencyModifier
-                end
-
-                if state.CastShadow ~= nil then
-                    object.CastShadow = state.CastShadow
-                end
-
-            elseif object:IsA("Decal") or object:IsA("Texture") then
-                if state.Transparency ~= nil then
-                    object.Transparency = state.Transparency
-                end
-            end
+local function restoreBlocks()
+    for obj, state in pairs(blockStates) do
+        if obj and obj.Parent then
+            safeSet(obj, "LocalTransparencyModifier", state.transparency)
+            safeSet(obj, "CastShadow", state.shadow)
         end
     end
 
-    table.clear(decorationStates)
+    table.clear(blockStates)
 end
 
 local function shuffle(list)
@@ -210,145 +180,169 @@ local function shuffle(list)
     end
 end
 
-local function chooseItems(list, percent, callback)
-    if #list == 0 then
-        return 0
+local function getEffects()
+    local list = {}
+    local seen = {}
+
+    local function add(obj)
+        if not seen[obj] and isEffect(obj) then
+            seen[obj] = true
+            table.insert(list, obj)
+        end
     end
 
-    shuffle(list)
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        add(obj)
+    end
 
-    local amount = math.floor(#list * percent / 100 + 0.5)
-    amount = math.clamp(amount, 0, #list)
+    for _, obj in ipairs(Lighting:GetDescendants()) do
+        add(obj)
+    end
 
-    for i = 1, amount do
-        callback(list[i])
+    return list
+end
+
+local function getBlocks()
+    local nonCollision = {}
+    local collision = {}
+    local seen = {}
+
+    local function add(obj)
+        if seen[obj] or not isSafeBlock(obj) then
+            return
+        end
+
+        seen[obj] = true
+
+        if obj.CanCollide then
+            table.insert(collision, obj)
+        else
+            table.insert(nonCollision, obj)
+        end
+    end
+
+    for _, obj in ipairs(CollectionService:GetTagged(TAG)) do
+        add(obj)
+        for _, child in ipairs(obj:GetDescendants()) do
+            add(child)
+        end
+    end
+
+    local folder = Workspace:FindFirstChild(FOLDER)
+    if folder then
+        for _, obj in ipairs(folder:GetDescendants()) do
+            add(obj)
+        end
+    end
+
+    return nonCollision, collision
+end
+
+local function restoreAll()
+    restoreEffects()
+    restoreBlocks()
+    optimized = false
+end
+
+local function applyLevel()
+    if busy then
+        return nil
+    end
+
+    busy = true
+    restoreAll()
+
+    local config = LEVELS[selected]
+    local effects = getEffects()
+    local nonCollision, collision = getBlocks()
+
+    shuffle(effects)
+    shuffle(nonCollision)
+    shuffle(collision)
+
+    local effectCount = math.floor(#effects * config.effect / 100 + 0.5)
+    local blockCount = math.floor(
+        (#nonCollision + #collision) * config.blocks / 100 + 0.5
+    )
+
+    local collisionCount = math.floor(
+        #collision * config.collision / 100 + 0.5
+    )
+
+    -- Ưu tiên khối không va chạm.
+    local nonCount = math.min(blockCount, #nonCollision)
+    local actualCollision = math.min(
+        collisionCount,
+        blockCount - nonCount
+    )
+
+    for i = 1, effectCount do
+        if effects[i] and effects[i].Parent then
+            hideEffect(effects[i])
+        end
 
         if i % 100 == 0 then
             task.wait()
         end
     end
 
-    return amount
-end
+    for i = 1, nonCount do
+        if nonCollision[i] and nonCollision[i].Parent then
+            hideBlock(nonCollision[i])
+        end
 
-local function collectEffects()
-    local found = {}
-    local seen = {}
-
-    local function add(object)
-        if not seen[object] and isEffect(object) then
-            seen[object] = true
-            table.insert(found, object)
+        if i % 100 == 0 then
+            task.wait()
         end
     end
 
-    for _, object in ipairs(Workspace:GetDescendants()) do
-        add(object)
-    end
+    for i = 1, actualCollision do
+        if collision[i] and collision[i].Parent then
+            hideBlock(collision[i])
+        end
 
-    for _, object in ipairs(Lighting:GetDescendants()) do
-        add(object)
-    end
-
-    return found
-end
-
-local function collectDecorations()
-    local found = {}
-    local seen = {}
-
-    local function add(object)
-        if not seen[object] and isDecoration(object) then
-            seen[object] = true
-            table.insert(found, object)
+        if i % 100 == 0 then
+            task.wait()
         end
     end
-
-    -- Các đối tượng được gắn tag HNT_Decorative
-    for _, object in ipairs(CollectionService:GetTagged(TAG_NAME)) do
-        add(object)
-
-        for _, child in ipairs(object:GetDescendants()) do
-            add(child)
-        end
-    end
-
-    -- Các đối tượng trong Workspace.HNT_Decorations
-    local folder = Workspace:FindFirstChild(FOLDER_NAME)
-
-    if folder then
-        for _, object in ipairs(folder:GetDescendants()) do
-            add(object)
-        end
-    end
-
-    return found
-end
-
-local function restoreAll()
-    restoreEffects()
-    restoreDecorations()
-    optimized = false
-end
-
-local function optimize()
-    if busy then
-        return
-    end
-
-    busy = true
-
-    restoreAll()
-
-    local effects = collectEffects()
-    local decorations = collectDecorations()
-
-    local hiddenEffects = chooseItems(
-        effects,
-        selectedPercent,
-        disableEffect
-    )
-
-    local hiddenDecorations = chooseItems(
-        decorations,
-        selectedPercent,
-        hideDecoration
-    )
 
     optimized = true
     busy = false
 
-    return hiddenEffects, hiddenDecorations,
-        #effects, #decorations
+    return effectCount, #effects, nonCount, actualCollision,
+        #nonCollision, #collision
 end
 
+--==================================================
 -- GUI
-local oldGui = PlayerGui:FindFirstChild("HNTOPTIMIZER_V5")
-if oldGui then
-    oldGui:Destroy()
+--==================================================
+
+local old = PlayerGui:FindFirstChild("HNT_V6")
+if old then
+    old:Destroy()
 end
 
 local Gui = Instance.new("ScreenGui")
-Gui.Name = "HNTOPTIMIZER_V5"
+Gui.Name = "HNT_V6"
 Gui.ResetOnSpawn = false
 Gui.IgnoreGuiInset = true
 Gui.Parent = PlayerGui
 
-local function make(class, properties, parent)
-    local object = Instance.new(class)
+local function make(class, props, parent)
+    local obj = Instance.new(class)
 
-    for key, value in pairs(properties) do
-        object[key] = value
+    for key, value in pairs(props) do
+        obj[key] = value
     end
 
-    object.Parent = parent
-    return object
+    obj.Parent = parent
+    return obj
 end
 
 local Main = make("Frame", {
     Name = "Main",
-    Size = UDim2.fromOffset(310, 340),
-    Position = UDim2.new(0.5, -155, 0.5, -170),
+    Size = UDim2.fromOffset(320, 355),
+    Position = UDim2.new(0.5, -160, 0.5, -177),
     BackgroundColor3 = Color3.fromRGB(13, 19, 23),
     BorderSizePixel = 0,
     Active = true
@@ -373,11 +367,11 @@ make("UICorner", {
     CornerRadius = UDim.new(0, 14)
 }, Header)
 
-local Title = make("TextLabel", {
-    Size = UDim2.new(1, -90, 1, 0),
+make("TextLabel", {
+    Size = UDim2.new(1, -60, 1, 0),
     Position = UDim2.fromOffset(12, 0),
     BackgroundTransparency = 1,
-    Text = "HNT OPTIMIZER V5",
+    Text = "HNT OPTIMIZER V6",
     TextColor3 = Color3.fromRGB(0, 255, 170),
     TextSize = 17,
     Font = Enum.Font.Arcade,
@@ -390,20 +384,19 @@ local Minimize = make("TextButton", {
     BackgroundColor3 = Color3.fromRGB(25, 65, 53),
     Text = "—",
     TextColor3 = Color3.new(1, 1, 1),
-    TextSize = 20,
-    Font = Enum.Font.Arcade
+    TextSize = 20
 }, Header)
 
 make("UICorner", {
     CornerRadius = UDim.new(0, 8)
 }, Minimize)
 
-local Info = make("TextLabel", {
-    Size = UDim2.new(1, -24, 0, 36),
-    Position = UDim2.fromOffset(12, 56),
+make("TextLabel", {
+    Size = UDim2.new(1, -20, 0, 30),
+    Position = UDim2.fromOffset(10, 55),
     BackgroundTransparency = 1,
-    Text = "CHỌN MỨC TỐI ƯU",
-    TextColor3 = Color3.fromRGB(220, 230, 225),
+    Text = "CHON MUC TOI UU",
+    TextColor3 = Color3.new(1, 1, 1),
     TextSize = 14,
     Font = Enum.Font.Arcade
 }, Main)
@@ -411,20 +404,20 @@ local Info = make("TextLabel", {
 local levelButtons = {}
 
 local function updateLevels()
-    for percent, button in pairs(levelButtons) do
+    for value, button in pairs(levelButtons) do
         button.BackgroundColor3 =
-            percent == selectedPercent
+            value == selected
             and Color3.fromRGB(0, 135, 90)
             or Color3.fromRGB(30, 42, 43)
     end
 end
 
-for index, percent in ipairs({25, 50, 75}) do
+for index, value in ipairs({25, 50, 75}) do
     local button = make("TextButton", {
         Size = UDim2.fromOffset(82, 38),
-        Position = UDim2.fromOffset(20 + (index - 1) * 94, 98),
+        Position = UDim2.fromOffset(25 + (index - 1) * 96, 91),
         BackgroundColor3 = Color3.fromRGB(30, 42, 43),
-        Text = percent .. "%",
+        Text = value .. "%",
         TextColor3 = Color3.new(1, 1, 1),
         TextSize = 15,
         Font = Enum.Font.Arcade
@@ -434,10 +427,11 @@ for index, percent in ipairs({25, 50, 75}) do
         CornerRadius = UDim.new(0, 8)
     }, button)
 
-    levelButtons[percent] = button
+    levelButtons[value] = button
 
     button.Activated:Connect(function()
-        selectedPercent = percent
+        if busy then return end
+        selected = value
         updateLevels()
     end)
 end
@@ -462,63 +456,59 @@ local function createButton(text, y, color)
     return button
 end
 
-local OptimizeButton = createButton(
+local Apply = createButton(
     "BAT DAU TOI UU",
-    154,
+    145,
     Color3.fromRGB(0, 125, 85)
 )
 
-local RestoreButton = createButton(
+local Restore = createButton(
     "KHOI PHUC",
-    205,
+    196,
     Color3.fromRGB(95, 65, 35)
 )
 
 local Status = make("TextLabel", {
-    Size = UDim2.new(1, -24, 0, 58),
-    Position = UDim2.fromOffset(12, 264),
+    Size = UDim2.new(1, -24, 0, 95),
+    Position = UDim2.fromOffset(12, 250),
     BackgroundTransparency = 1,
-    Text = "Sẵn sàng",
+    Text = "San sang",
     TextColor3 = Color3.fromRGB(160, 220, 190),
     TextSize = 12,
     Font = Enum.Font.Arcade,
     TextWrapped = true
 }, Main)
 
-OptimizeButton.Activated:Connect(function()
-    if busy then
-        return
-    end
+Apply.Activated:Connect(function()
+    if busy then return end
 
-    Status.Text = "Đang tối ưu..."
-    OptimizeButton.Text = "DANG XU LY"
+    Apply.Text = "DANG XU LY..."
+    Status.Text = "Dang toi uu..."
 
     task.spawn(function()
-        local a, b, totalA, totalB = optimize()
+        local a, totalA, b, c, totalB, totalC = applyLevel()
 
         if a then
             Status.Text = string.format(
-                "Da tat %d/%d hieu ung\nDa an %d/%d khoi trang tri",
-                a, totalA, b, totalB
+                "Hieu ung: %d/%d\nKhong va cham: %d/%d\nCo va cham: %d/%d",
+                a, totalA, b, totalB, c, totalC
             )
         else
             Status.Text = "Khong the toi uu"
         end
 
-        OptimizeButton.Text = "BAT DAU TOI UU"
+        Apply.Text = "BAT DAU TOI UU"
     end)
 end)
 
-RestoreButton.Activated:Connect(function()
-    if busy then
-        return
-    end
+Restore.Activated:Connect(function()
+    if busy then return end
 
     restoreAll()
     Status.Text = "Da khoi phuc trang thai ban dau"
 end)
 
--- Avatar thu nhỏ
+-- Avatar
 local Avatar = make("TextButton", {
     Name = "HNTAvatar",
     Size = UDim2.fromOffset(52, 52),
@@ -551,33 +541,29 @@ Avatar.Activated:Connect(function()
     Avatar.Visible = false
 end)
 
--- Kéo thả menu bằng chuột hoặc cảm ứng
-local function makeDraggable(frame, handle)
+-- Kéo thả trên Android / PC
+local function draggable(frame, handle)
     local dragging = false
-    local dragStart
+    local startInput
     local startPosition
-    local activeInput
 
     handle.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
 
             dragging = true
-            activeInput = input
-            dragStart = input.Position
+            startInput = input
             startPosition = frame.Position
         end
     end)
 
     UserInputService.InputChanged:Connect(function(input)
-        if not dragging then
-            return
-        end
+        if not dragging then return end
 
-        if input == activeInput
-            or input.UserInputType == Enum.UserInputType.MouseMovement then
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
 
-            local delta = input.Position - dragStart
+            local delta = input.Position - startInput.Position
 
             frame.Position = UDim2.new(
                 startPosition.X.Scale,
@@ -589,17 +575,16 @@ local function makeDraggable(frame, handle)
     end)
 
     UserInputService.InputEnded:Connect(function(input)
-        if input == activeInput
-            or input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-
+        if input == startInput
+            or input.UserInputType == Enum.UserInputType.Touch
+            or input.UserInputType == Enum.UserInputType.MouseButton1 then
             dragging = false
-            activeInput = nil
+            startInput = nil
         end
     end)
 end
 
-makeDraggable(Main, Header)
-makeDraggable(Avatar, Avatar)
+draggable(Main, Header)
+draggable(Avatar, Avatar)
 
-print("[HNT] Optimizer V5 loaded")
+print("[HNT] Optimizer V6 loaded")
