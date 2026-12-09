@@ -1,39 +1,46 @@
 
 --==================================================
--- HNT OPTIMIZER V2
--- LocalScript | StarterPlayerScripts
+-- HNT OPTIMIZER V3
+-- LocalScript - StarterPlayerScripts
 --==================================================
 
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
-local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
--- Xóa giao diện cũ nếu chạy lại
-local old = PlayerGui:FindFirstChild("HNT_Optimizer")
-if old then
-    old:Destroy()
-end
+--==================================================
+-- CONFIG
+--==================================================
 
 local CONFIG = {
     Reduction = 50,
-    PixelFont = true,
-    AutoStart = true
+    Enabled = false,
+    PixelFont = true
 }
 
 local PIXEL_FONT = Enum.Font.Arcade
 
-local originalEffects = {}
-local originalLighting = {}
-local originalFonts = {}
-local effectList = {}
-local processedEffects = {}
+--==================================================
+-- CLEAN OLD GUI
+--==================================================
+
+local old = PlayerGui:FindFirstChild("HNT_Optimizer")
+
+if old then
+    old:Destroy()
+end
 
 --==================================================
--- EFFECT MANAGER
+-- ORIGINAL STATES
 --==================================================
+
+local effects = {}
+local effectStates = {}
+local lightingStates = {}
+local fontStates = {}
 
 local function isEffect(obj)
     return obj:IsA("ParticleEmitter")
@@ -45,68 +52,62 @@ local function isEffect(obj)
 end
 
 local function registerEffect(obj)
-    if not isEffect(obj) or processedEffects[obj] then
+    if not isEffect(obj) or effectStates[obj] ~= nil then
         return
     end
 
-    processedEffects[obj] = true
-    originalEffects[obj] = obj.Enabled
-    table.insert(effectList, obj)
+    effectStates[obj] = obj.Enabled
+    table.insert(effects, obj)
 end
 
-local function applyEffects()
-    local total = #effectList
-    local removeCount = math.floor(
-        total * CONFIG.Reduction / 100
-    )
-
-    for i, obj in ipairs(effectList) do
-        if obj.Parent then
-            if i <= removeCount then
-                obj.Enabled = false
-            else
-                obj.Enabled = originalEffects[obj]
-            end
-        end
-    end
-end
-
--- Chỉ quét Workspace và Lighting một lần
-local function initializeEffects()
-    for _, obj in ipairs(Workspace:GetDescendants()) do
+local function scanEffects()
+    for _, obj in ipairs(workspace:GetDescendants()) do
         registerEffect(obj)
     end
 
     for _, obj in ipairs(Lighting:GetDescendants()) do
         registerEffect(obj)
     end
-
-    applyEffects()
 end
 
--- Không quét toàn bộ game khi có đối tượng mới
-Workspace.DescendantAdded:Connect(function(obj)
-    if isEffect(obj) then
-        registerEffect(obj)
+--==================================================
+-- EFFECT CONTROL
+--==================================================
 
-        local index = #effectList
-        if index <= math.floor(
-            #effectList * CONFIG.Reduction / 100
-        ) then
-            obj.Enabled = false
+local function applyEffects()
+    local total = #effects
+    local target = math.floor(
+        total * CONFIG.Reduction / 100 + 0.5
+    )
+
+    local disabled = 0
+
+    for i, obj in ipairs(effects) do
+        if obj.Parent then
+            local shouldDisable = i <= target
+
+            if shouldDisable then
+                obj.Enabled = false
+                disabled += 1
+            else
+                obj.Enabled = effectStates[obj]
+            end
         end
     end
-end)
 
-Lighting.DescendantAdded:Connect(function(obj)
-    if isEffect(obj) then
-        registerEffect(obj)
-        obj.Enabled = false
+    return disabled, total
+end
+
+local function restoreEffects()
+    for obj, original in pairs(effectStates) do
+        if obj.Parent then
+            obj.Enabled = original
+        end
     end
-end)
+end
 
 --==================================================
--- LIGHTING
+-- LIGHTING CONTROL
 --==================================================
 
 local function optimizeLighting()
@@ -117,7 +118,9 @@ local function optimizeLighting()
     }
 
     for _, property in ipairs(properties) do
-        originalLighting[property] = Lighting[property]
+        if lightingStates[property] == nil then
+            lightingStates[property] = Lighting[property]
+        end
     end
 
     Lighting.GlobalShadows = false
@@ -126,8 +129,21 @@ local function optimizeLighting()
 
     for _, obj in ipairs(Lighting:GetDescendants()) do
         if obj:IsA("PostEffect") then
-            originalLighting[obj] = obj.Enabled
+            if lightingStates[obj] == nil then
+                lightingStates[obj] = obj.Enabled
+            end
+
             obj.Enabled = false
+        end
+    end
+end
+
+local function restoreLighting()
+    for property, value in pairs(lightingStates) do
+        if typeof(property) == "string" then
+            Lighting[property] = value
+        elseif property.Parent then
+            property.Enabled = value
         end
     end
 end
@@ -137,9 +153,7 @@ end
 --==================================================
 
 local function applyFont(obj)
-    if not CONFIG.PixelFont then
-        return
-    end
+    if not CONFIG.PixelFont then return end
 
     if not (
         obj:IsA("TextLabel")
@@ -149,8 +163,8 @@ local function applyFont(obj)
         return
     end
 
-    if not originalFonts[obj] then
-        originalFonts[obj] = {
+    if not fontStates[obj] then
+        fontStates[obj] = {
             Font = obj.Font,
             TextScaled = obj.TextScaled,
             TextWrapped = obj.TextWrapped
@@ -161,14 +175,10 @@ local function applyFont(obj)
     obj.TextScaled = true
     obj.TextWrapped = true
 
-    local constraint =
-        obj:FindFirstChild("HNT_FontLimit")
+    local constraint = obj:FindFirstChild("HNT_FontLimit")
 
     if not constraint then
-        constraint = Instance.new(
-            "UITextSizeConstraint"
-        )
-
+        constraint = Instance.new("UITextSizeConstraint")
         constraint.Name = "HNT_FontLimit"
         constraint.MinTextSize = 8
         constraint.MaxTextSize = 24
@@ -176,17 +186,45 @@ local function applyFont(obj)
     end
 end
 
-local function initializeFonts()
-    for _, obj in ipairs(PlayerGui:GetDescendants()) do
-        applyFont(obj)
+local function restoreFonts()
+    for obj, state in pairs(fontStates) do
+        if obj.Parent then
+            obj.Font = state.Font
+            obj.TextScaled = state.TextScaled
+            obj.TextWrapped = state.TextWrapped
+
+            local constraint = obj:FindFirstChild("HNT_FontLimit")
+            if constraint then
+                constraint:Destroy()
+            end
+        end
     end
+
+    table.clear(fontStates)
 end
 
-PlayerGui.DescendantAdded:Connect(function(obj)
-    if CONFIG.PixelFont then
-        applyFont(obj)
-    end
-end)
+--==================================================
+-- OPTIMIZER
+--==================================================
+
+local function enableOptimizer()
+    scanEffects()
+
+    local disabled, total = applyEffects()
+
+    optimizeLighting()
+
+    CONFIG.Enabled = true
+
+    return disabled, total
+end
+
+local function disableOptimizer()
+    restoreEffects()
+    restoreLighting()
+
+    CONFIG.Enabled = false
+end
 
 --==================================================
 -- GUI
@@ -200,12 +238,17 @@ GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 GUI.Parent = PlayerGui
 
 local Main = Instance.new("Frame")
-Main.Size = UDim2.fromOffset(280, 230)
-Main.Position = UDim2.new(0.5, -140, 0.5, -115)
-Main.BackgroundColor3 = Color3.fromRGB(20, 25, 30)
+Main.Size = UDim2.fromOffset(285, 285)
+Main.Position = UDim2.new(0.5, -142, 0.5, -142)
+Main.BackgroundColor3 = Color3.fromRGB(19, 24, 30)
 Main.BorderSizePixel = 0
 Main.Active = true
 Main.Parent = GUI
+
+local sizeLimit = Instance.new("UISizeConstraint")
+sizeLimit.MinSize = Vector2.new(250, 285)
+sizeLimit.MaxSize = Vector2.new(350, 285)
+sizeLimit.Parent = Main
 
 local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, 10)
@@ -216,55 +259,41 @@ stroke.Color = Color3.fromRGB(65, 200, 130)
 stroke.Thickness = 1.5
 stroke.Parent = Main
 
-local function makeText(name, text, size, position)
+local function createText(name, text, y, height, color)
     local label = Instance.new("TextLabel")
     label.Name = name
-    label.Size = size
-    label.Position = position
+    label.Size = UDim2.new(1, -20, 0, height)
+    label.Position = UDim2.fromOffset(10, y)
     label.BackgroundTransparency = 1
     label.Text = text
-    label.TextColor3 = Color3.fromRGB(110, 255, 170)
+    label.TextColor3 = color or Color3.new(1, 1, 1)
     label.Font = PIXEL_FONT
     label.TextScaled = true
     label.Parent = Main
 
     local limit = Instance.new("UITextSizeConstraint")
     limit.MinTextSize = 9
-    limit.MaxTextSize = 20
+    limit.MaxTextSize = 19
     limit.Parent = label
 
     return label
 end
 
-makeText(
+local Title = createText(
     "Title",
     "HNT OPTIMIZER",
-    UDim2.new(1, -60, 0, 38),
-    UDim2.fromOffset(10, 5)
+    5,
+    35,
+    Color3.fromRGB(100, 255, 170)
 )
 
-local Status = makeText(
+local Status = createText(
     "Status",
-    "SYSTEM: ACTIVE",
-    UDim2.new(1, -20, 0, 22),
-    UDim2.fromOffset(10, 195)
+    "STATUS: CHUA BAT",
+    42,
+    25,
+    Color3.fromRGB(255, 200, 100)
 )
-
-Status.TextColor3 = Color3.fromRGB(100, 220, 150)
-
-local Minimize = Instance.new("TextButton")
-Minimize.Size = UDim2.fromOffset(35, 30)
-Minimize.Position = UDim2.new(1, -42, 0, 8)
-Minimize.Text = "-"
-Minimize.Font = PIXEL_FONT
-Minimize.TextScaled = true
-Minimize.BackgroundColor3 = Color3.fromRGB(45, 55, 65)
-Minimize.TextColor3 = Color3.new(1, 1, 1)
-Minimize.Parent = Main
-
-local minimizeCorner = Instance.new("UICorner")
-minimizeCorner.CornerRadius = UDim.new(0, 6)
-minimizeCorner.Parent = Minimize
 
 --==================================================
 -- OPTIONS
@@ -278,30 +307,24 @@ local function updateOptions()
         local button = buttons[value]
         local selected = CONFIG.Reduction == value
 
-        button.Text =
-            (selected and "[✓] " or "[ ] ")
+        button.Text = (selected and "[✓] " or "[ ] ")
             .. value .. "%"
 
         button.BackgroundColor3 = selected
-            and Color3.fromRGB(35, 125, 75)
+            and Color3.fromRGB(35, 115, 75)
             or Color3.fromRGB(40, 48, 55)
     end
 end
 
 for i, value in ipairs(percentages) do
     local button = Instance.new("TextButton")
-    button.Size = UDim2.new(1, -30, 0, 40)
-    button.Position = UDim2.fromOffset(15, 48 + (i-1)*46)
+    button.Size = UDim2.new(1, -30, 0, 35)
+    button.Position = UDim2.fromOffset(15, 73 + (i - 1) * 40)
     button.BackgroundColor3 = Color3.fromRGB(40, 48, 55)
     button.TextColor3 = Color3.new(1, 1, 1)
     button.Font = PIXEL_FONT
     button.TextScaled = true
     button.Parent = Main
-
-    local limit = Instance.new("UITextSizeConstraint")
-    limit.MinTextSize = 10
-    limit.MaxTextSize = 17
-    limit.Parent = button
 
     local c = Instance.new("UICorner")
     c.CornerRadius = UDim.new(0, 6)
@@ -311,74 +334,141 @@ for i, value in ipairs(percentages) do
 
     button.Activated:Connect(function()
         CONFIG.Reduction = value
-
-        applyEffects()
         updateOptions()
 
-        Status.Text = "REDUCTION: " .. value .. "%"
+        if CONFIG.Enabled then
+            local disabled, total = applyEffects()
+            Status.Text = string.format(
+                "DANG BAT: %d%% (%d/%d)",
+                value, disabled, total
+            )
+        else
+            Status.Text = "DA CHON: " .. value .. "%"
+        end
     end)
 end
 
 updateOptions()
 
 --==================================================
--- MINIMIZE
+-- ENABLE / DISABLE
 --==================================================
 
-local minimized = false
+local function createActionButton(name, text, y, color)
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Size = UDim2.new(1, -30, 0, 35)
+    button.Position = UDim2.fromOffset(15, y)
+    button.BackgroundColor3 = color
+    button.TextColor3 = Color3.new(1, 1, 1)
+    button.Text = text
+    button.Font = PIXEL_FONT
+    button.TextScaled = true
+    button.Parent = Main
 
-Minimize.Activated:Connect(function()
-    minimized = not minimized
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = button
 
-    Main.Size = minimized
-        and UDim2.fromOffset(280, 45)
-        or UDim2.fromOffset(280, 230)
+    return button
+end
 
-    for _, button in pairs(buttons) do
-        button.Visible = not minimized
-    end
+local EnableButton = createActionButton(
+    "Enable",
+    "BAT TOI UU",
+    197,
+    Color3.fromRGB(30, 145, 85)
+)
 
-    Status.Visible = not minimized
-    Minimize.Text = minimized and "+" or "-"
+local DisableButton = createActionButton(
+    "Disable",
+    "TAT TOI UU",
+    238,
+    Color3.fromRGB(150, 55, 55)
+)
+
+EnableButton.Activated:Connect(function()
+    local disabled, total = enableOptimizer()
+
+    Status.Text = string.format(
+        "DANG BAT: %d%% (%d/%d)",
+        CONFIG.Reduction, disabled, total
+    )
+end)
+
+DisableButton.Activated:Connect(function()
+    disableOptimizer()
+
+    Status.Text = "STATUS: DA TAT"
 end)
 
 --==================================================
--- DRAG SUPPORT - MOUSE + TOUCH
+-- NEW EFFECTS
 --==================================================
 
-local UserInputService =
-    game:GetService("UserInputService")
+workspace.DescendantAdded:Connect(function(obj)
+    if isEffect(obj) then
+        registerEffect(obj)
+
+        if CONFIG.Enabled then
+            task.defer(applyEffects)
+        end
+    end
+end)
+
+Lighting.DescendantAdded:Connect(function(obj)
+    if isEffect(obj) then
+        registerEffect(obj)
+
+        if CONFIG.Enabled then
+            task.defer(applyEffects)
+        end
+    end
+
+    if CONFIG.Enabled and obj:IsA("PostEffect") then
+        lightingStates[obj] = obj.Enabled
+        obj.Enabled = false
+    end
+end)
+
+--==================================================
+-- FONT INITIALIZATION
+--==================================================
+
+local function applyAllFonts()
+    for _, obj in ipairs(PlayerGui:GetDescendants()) do
+        applyFont(obj)
+    end
+end
+
+applyAllFonts()
+
+PlayerGui.DescendantAdded:Connect(function(obj)
+    applyFont(obj)
+end)
+
+--==================================================
+-- DRAG TOUCH SUPPORT
+--==================================================
 
 local dragging = false
-local dragInput
 local dragStart
 local startPosition
 
 Main.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-    or input.UserInputType == Enum.UserInputType.Touch then
-
+    if input.UserInputType == Enum.UserInputType.Touch
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
         dragging = true
         dragStart = input.Position
         startPosition = Main.Position
-
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
-            end
-        end)
-    end
-end)
-
-Main.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement
-    or input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
     end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-    if dragging and input == dragInput then
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseMovement
+    ) then
         local delta = input.Position - dragStart
 
         Main.Position = UDim2.new(
@@ -390,14 +480,11 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
---==================================================
--- AUTO START
---==================================================
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+    or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = false
+    end
+end)
 
-if CONFIG.AutoStart then
-    task.spawn(initializeEffects)
-    optimizeLighting()
-    initializeFonts()
-end
-
-print("[HNT] Optimizer V2 loaded")
+print("[HNT] Optimizer loaded - waiting for manual activation")
