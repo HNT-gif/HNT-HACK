@@ -1,7 +1,7 @@
 
 --==================================================
--- HNT OPTIMIZER V6
--- LocalScript: StarterPlayerScripts
+-- HNT OPTIMIZER V7
+-- LocalScript - StarterPlayerScripts
 --==================================================
 
 local Players = game:GetService("Players")
@@ -17,29 +17,33 @@ local TAG = "HNT_Decorative"
 local FOLDER = "HNT_Decorations"
 
 local LEVELS = {
-    [25] = {effect = 25, blocks = 25, collision = 15},
-    [50] = {effect = 50, blocks = 50, collision = 20},
-    [75] = {effect = 75, blocks = 75, collision = 25},
+    [25] = {effect = 25, blocks = 10},
+    [50] = {effect = 50, blocks = 20},
+    [75] = {effect = 75, blocks = 30},
 }
 
 local selected = 50
-local optimized = false
 local busy = false
 
 local effectStates = {}
 local blockStates = {}
 
-local function safeSet(object, property, value)
-    pcall(function()
-        object[property] = value
+--==================================================
+-- HELPERS
+--==================================================
+
+local function safeGet(obj, property)
+    local ok, value = pcall(function()
+        return obj[property]
     end)
+    if ok then return value end
+    return nil
 end
 
-local function safeGet(object, property)
-    local ok, value = pcall(function()
-        return object[property]
+local function safeSet(obj, property, value)
+    pcall(function()
+        obj[property] = value
     end)
-    return ok and value or nil
 end
 
 local function isEffect(obj)
@@ -60,10 +64,6 @@ local function isSafeBlock(obj)
         return false
     end
 
-    if obj:IsA("Terrain") then
-        return false
-    end
-
     if Player.Character and obj:IsDescendantOf(Player.Character) then
         return false
     end
@@ -72,20 +72,31 @@ local function isSafeBlock(obj)
         return false
     end
 
-    if obj:FindFirstAncestorOfClass("Model") then
-        local model = obj:FindFirstAncestorOfClass("Model")
-        if model:FindFirstChildOfClass("Humanoid") then
-            return false
-        end
+    local model = obj:FindFirstAncestorOfClass("Model")
+    if model and model:FindFirstChildOfClass("Humanoid") then
+        return false
     end
 
     return true
 end
 
-local function saveEffect(obj)
-    if effectStates[obj] ~= nil then
-        return
+local function shuffle(list)
+    for i = #list, 2, -1 do
+        local j = math.random(i)
+        list[i], list[j] = list[j], list[i]
     end
+end
+
+local function roundedCount(total, percent)
+    return math.floor(total * percent / 100 + 0.5)
+end
+
+--==================================================
+-- EFFECT STATES
+--==================================================
+
+local function saveEffect(obj)
+    if effectStates[obj] ~= nil then return end
 
     local state = {
         class = obj.ClassName
@@ -145,10 +156,12 @@ local function restoreEffects()
     table.clear(effectStates)
 end
 
+--==================================================
+-- BLOCK STATES
+--==================================================
+
 local function saveBlock(obj)
-    if blockStates[obj] ~= nil then
-        return
-    end
+    if blockStates[obj] ~= nil then return end
 
     blockStates[obj] = {
         transparency = obj.LocalTransparencyModifier,
@@ -158,8 +171,8 @@ end
 
 local function hideBlock(obj)
     saveBlock(obj)
-    obj.LocalTransparencyModifier = 1
-    obj.CastShadow = false
+    safeSet(obj, "LocalTransparencyModifier", 1)
+    safeSet(obj, "CastShadow", false)
 end
 
 local function restoreBlocks()
@@ -173,21 +186,23 @@ local function restoreBlocks()
     table.clear(blockStates)
 end
 
-local function shuffle(list)
-    for i = #list, 2, -1 do
-        local j = math.random(1, i)
-        list[i], list[j] = list[j], list[i]
-    end
+local function restoreAll()
+    restoreEffects()
+    restoreBlocks()
 end
 
-local function getEffects()
-    local list = {}
+--==================================================
+-- COLLECT OBJECTS
+--==================================================
+
+local function collectEffects()
+    local result = {}
     local seen = {}
 
     local function add(obj)
         if not seen[obj] and isEffect(obj) then
             seen[obj] = true
-            table.insert(list, obj)
+            table.insert(result, obj)
         end
     end
 
@@ -199,18 +214,16 @@ local function getEffects()
         add(obj)
     end
 
-    return list
+    return result
 end
 
-local function getBlocks()
+local function collectBlocks()
     local nonCollision = {}
     local collision = {}
     local seen = {}
 
     local function add(obj)
-        if seen[obj] or not isSafeBlock(obj) then
-            return
-        end
+        if seen[obj] or not isSafeBlock(obj) then return end
 
         seen[obj] = true
 
@@ -238,92 +251,90 @@ local function getBlocks()
     return nonCollision, collision
 end
 
-local function restoreAll()
-    restoreEffects()
-    restoreBlocks()
-    optimized = false
-end
+--==================================================
+-- OPTIMIZATION
+--==================================================
 
-local function applyLevel()
-    if busy then
-        return nil
-    end
-
+local function optimize()
+    if busy then return nil end
     busy = true
+
     restoreAll()
 
     local config = LEVELS[selected]
-    local effects = getEffects()
-    local nonCollision, collision = getBlocks()
+    local effects = collectEffects()
+    local nonCollision, collision = collectBlocks()
 
     shuffle(effects)
     shuffle(nonCollision)
     shuffle(collision)
 
-    local effectCount = math.floor(#effects * config.effect / 100 + 0.5)
-    local blockCount = math.floor(
-        (#nonCollision + #collision) * config.blocks / 100 + 0.5
-    )
+    local effectTarget = roundedCount(#effects, config.effect)
 
-    local collisionCount = math.floor(
-        #collision * config.collision / 100 + 0.5
-    )
+    local totalBlocks = #nonCollision + #collision
+    local blockTarget = roundedCount(totalBlocks, config.blocks)
 
     -- Ưu tiên khối không va chạm.
-    local nonCount = math.min(blockCount, #nonCollision)
-    local actualCollision = math.min(
-        collisionCount,
-        blockCount - nonCount
+    local nonTarget = math.min(blockTarget, #nonCollision)
+    local collisionTarget = math.min(
+        blockTarget - nonTarget,
+        #collision
     )
 
-    for i = 1, effectCount do
-        if effects[i] and effects[i].Parent then
-            hideEffect(effects[i])
+    local effectDone = 0
+    local nonDone = 0
+    local collisionDone = 0
+
+    for i = 1, effectTarget do
+        local obj = effects[i]
+
+        if obj and obj.Parent then
+            hideEffect(obj)
+            effectDone += 1
         end
 
-        if i % 100 == 0 then
-            task.wait()
-        end
+        if i % 100 == 0 then task.wait() end
     end
 
-    for i = 1, nonCount do
-        if nonCollision[i] and nonCollision[i].Parent then
-            hideBlock(nonCollision[i])
+    for i = 1, nonTarget do
+        local obj = nonCollision[i]
+
+        if obj and obj.Parent then
+            hideBlock(obj)
+            nonDone += 1
         end
 
-        if i % 100 == 0 then
-            task.wait()
-        end
+        if i % 100 == 0 then task.wait() end
     end
 
-    for i = 1, actualCollision do
-        if collision[i] and collision[i].Parent then
-            hideBlock(collision[i])
+    for i = 1, collisionTarget do
+        local obj = collision[i]
+
+        if obj and obj.Parent then
+            hideBlock(obj)
+            collisionDone += 1
         end
 
-        if i % 100 == 0 then
-            task.wait()
-        end
+        if i % 100 == 0 then task.wait() end
     end
 
-    optimized = true
     busy = false
 
-    return effectCount, #effects, nonCount, actualCollision,
-        #nonCollision, #collision
+    return effectDone, #effects,
+        nonDone, #nonCollision,
+        collisionDone, #collision,
+        effectTarget, blockTarget
 end
 
 --==================================================
 -- GUI
 --==================================================
 
-local old = PlayerGui:FindFirstChild("HNT_V6")
-if old then
-    old:Destroy()
-end
+local old = PlayerGui:FindFirstChild("HNT_V7")
+if old then old:Destroy() end
 
 local Gui = Instance.new("ScreenGui")
-Gui.Name = "HNT_V6"
+Gui.Name = "HNT_V7"
 Gui.ResetOnSpawn = false
 Gui.IgnoreGuiInset = true
 Gui.Parent = PlayerGui
@@ -340,7 +351,6 @@ local function make(class, props, parent)
 end
 
 local Main = make("Frame", {
-    Name = "Main",
     Size = UDim2.fromOffset(320, 355),
     Position = UDim2.new(0.5, -160, 0.5, -177),
     BackgroundColor3 = Color3.fromRGB(13, 19, 23),
@@ -371,7 +381,7 @@ make("TextLabel", {
     Size = UDim2.new(1, -60, 1, 0),
     Position = UDim2.fromOffset(12, 0),
     BackgroundTransparency = 1,
-    Text = "HNT OPTIMIZER V6",
+    Text = "HNT OPTIMIZER V7",
     TextColor3 = Color3.fromRGB(0, 255, 170),
     TextSize = 17,
     Font = Enum.Font.Arcade,
@@ -486,12 +496,16 @@ Apply.Activated:Connect(function()
     Status.Text = "Dang toi uu..."
 
     task.spawn(function()
-        local a, totalA, b, c, totalB, totalC = applyLevel()
+        local a, totalA, b, totalB, c, totalC,
+            targetA, targetB = optimize()
 
         if a then
             Status.Text = string.format(
-                "Hieu ung: %d/%d\nKhong va cham: %d/%d\nCo va cham: %d/%d",
-                a, totalA, b, totalB, c, totalC
+                "Hieu ung: %d/%d (muc %d)\nKhong va cham: %d/%d\nCo va cham: %d/%d\nTong khoi muc tieu: %d",
+                a, totalA, targetA,
+                b, totalB,
+                c, totalC,
+                targetB
             )
         else
             Status.Text = "Khong the toi uu"
@@ -508,7 +522,10 @@ Restore.Activated:Connect(function()
     Status.Text = "Da khoi phuc trang thai ban dau"
 end)
 
--- Avatar
+--==================================================
+-- AVATAR HNT
+--==================================================
+
 local Avatar = make("TextButton", {
     Name = "HNTAvatar",
     Size = UDim2.fromOffset(52, 52),
@@ -541,7 +558,10 @@ Avatar.Activated:Connect(function()
     Avatar.Visible = false
 end)
 
--- Kéo thả trên Android / PC
+--==================================================
+-- DRAG AND DROP
+--==================================================
+
 local function draggable(frame, handle)
     local dragging = false
     local startInput
@@ -558,7 +578,7 @@ local function draggable(frame, handle)
     end)
 
     UserInputService.InputChanged:Connect(function(input)
-        if not dragging then return end
+        if not dragging or not startInput then return end
 
         if input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch then
@@ -575,9 +595,11 @@ local function draggable(frame, handle)
     end)
 
     UserInputService.InputEnded:Connect(function(input)
-        if input == startInput
+        if dragging and (
+            input == startInput
             or input.UserInputType == Enum.UserInputType.Touch
-            or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            or input.UserInputType == Enum.UserInputType.MouseButton1
+        ) then
             dragging = false
             startInput = nil
         end
@@ -587,4 +609,4 @@ end
 draggable(Main, Header)
 draggable(Avatar, Avatar)
 
-print("[HNT] Optimizer V6 loaded")
+print("[HNT] Optimizer V7 loaded")
