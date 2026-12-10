@@ -1,243 +1,269 @@
 
---==================================================
--- HNT OPTIMIZER V8.1
--- LocalScript - StarterPlayer > StarterPlayerScripts
---==================================================
+--========================================================
+-- HNT OPTIMIZER V8
+-- COMPLETE DASHBOARD
+-- LocalScript / StarterPlayerScripts
+-- Android + PC
+--========================================================
 
 local Players = game:GetService("Players")
-local Lighting = game:GetService("Lighting")
-local Workspace = game:GetService("Workspace")
 local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
+--========================================================
 -- CONFIG
-local ACCESS_PASSWORD = "VietNam87"
+--========================================================
 
-local currentPercent = 25
-local savedPercent = 25
-local isOptimized = false
-local isUnlocked = false
+local CONFIG = {
+    DefaultLevel = 25,
+    ScanBatch = 300,
+    ApplyBatch = 150,
+    SupportCheckInterval = 0.05,
 
-local hiddenEffects = {}
+    Levels = {
+        [25] = 0.25,
+        [50] = 0.50,
+        [75] = 0.75
+    }
+}
+
+local COLORS = {
+    Background = Color3.fromRGB(11, 17, 17),
+    Panel = Color3.fromRGB(19, 29, 27),
+    Button = Color3.fromRGB(31, 45, 41),
+    Green = Color3.fromRGB(55, 225, 143),
+    White = Color3.fromRGB(235, 245, 240),
+    Gray = Color3.fromRGB(140, 165, 151),
+    Red = Color3.fromRGB(225, 90, 90)
+}
+
+local selectedLevel = CONFIG.DefaultLevel
+local savedLevel = CONFIG.DefaultLevel
+
+local active = false
+local busy = false
+
+local effectStates = {}
+local partStates = {}
 local hiddenParts = {}
-local originalEffects = {}
-local originalParts = {}
 
 local effectCount = 0
 local partCount = 0
+local supportPart = nil
 
---==================================================
--- GUI HELPERS
---==================================================
+local supportTimer = 0
 
-local function create(className, props, parent)
-    local obj = Instance.new(className)
+--========================================================
+-- GUI CLEANUP
+--========================================================
 
-    for key, value in pairs(props or {}) do
-        obj[key] = value
-    end
+local old = PlayerGui:FindFirstChild("HNT_Optimizer_V8")
 
-    obj.Parent = parent
-    return obj
+if old then
+    old:Destroy()
 end
 
-local function corner(parent, radius)
-    create("UICorner", {
-        CornerRadius = UDim.new(0, radius or 10)
-    }, parent)
+local GUI = Instance.new("ScreenGui")
+GUI.Name = "HNT_Optimizer_V8"
+GUI.ResetOnSpawn = false
+GUI.IgnoreGuiInset = true
+GUI.DisplayOrder = 100
+GUI.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+GUI.Parent = PlayerGui
+
+--========================================================
+-- UI HELPERS
+--========================================================
+
+local function corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 9)
+    c.Parent = object
+    return c
 end
 
-local function stroke(parent, color, thickness)
-    create("UIStroke", {
-        Color = color or Color3.fromRGB(35, 190, 115),
-        Thickness = thickness or 1
-    }, parent)
+local function stroke(object, color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = thickness or 1
+    s.Transparency = 0.35
+    s.Parent = object
+    return s
 end
 
-local function label(parent, text, size, position, textSize)
-    return create("TextLabel", {
-        BackgroundTransparency = 1,
-        Text = text,
-        Size = size,
-        Position = position,
-        Font = Enum.Font.GothamBold,
-        TextSize = textSize or 14,
-        TextColor3 = Color3.fromRGB(235, 245, 240),
-        TextXAlignment = Enum.TextXAlignment.Center
-    }, parent)
+local function label(parent, text, position, size, color, textSize)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency = 1
+    l.Position = position
+    l.Size = size
+    l.Text = text
+    l.TextColor3 = color or COLORS.White
+    l.Font = Enum.Font.GothamMedium
+    l.TextSize = textSize or 12
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = parent
+    return l
 end
 
-local function makeButton(parent, text, size, position)
-    local button = create("TextButton", {
-        Size = size,
-        Position = position,
-        BackgroundColor3 = Color3.fromRGB(25, 65, 48),
-        Text = text,
-        TextColor3 = Color3.fromRGB(235, 255, 245),
-        TextSize = 13,
-        Font = Enum.Font.GothamBold,
-        AutoButtonColor = true
-    }, parent)
+local function button(parent, text, position, size, color)
+    local b = Instance.new("TextButton")
+    b.Position = position
+    b.Size = size
+    b.BackgroundColor3 = color or COLORS.Button
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.TextColor3 = COLORS.White
+    b.TextSize = 12
+    b.Font = Enum.Font.GothamBold
+    b.AutoButtonColor = true
+    b.Parent = parent
 
-    corner(button, 8)
-    return button
+    corner(b, 8)
+
+    return b
 end
 
---==================================================
--- SCREEN GUI
---==================================================
+--========================================================
+-- DASHBOARD
+--========================================================
 
-local ScreenGui = create("ScreenGui", {
-    Name = "HNT_Optimizer_V81",
-    ResetOnSpawn = false,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-}, PlayerGui)
+local Main = Instance.new("Frame")
+Main.Name = "Dashboard"
+Main.Size = UDim2.fromOffset(320, 350)
+Main.Position = UDim2.new(0.5, -160, 0.5, -175)
+Main.BackgroundColor3 = COLORS.Background
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = GUI
 
---==================================================
--- MAIN DASHBOARD
---==================================================
+corner(Main, 13)
+stroke(Main, COLORS.Green, 1.4)
 
-local Main = create("Frame", {
-    Name = "Dashboard",
-    Size = UDim2.fromOffset(320, 350),
-    Position = UDim2.new(0.5, -160, 0.5, -175),
-    BackgroundColor3 = Color3.fromRGB(12, 20, 17),
-    BorderSizePixel = 0,
-    Visible = false
-}, ScreenGui)
+-- Header
 
-corner(Main, 14)
-stroke(Main)
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 49)
+Header.BackgroundColor3 = COLORS.Panel
+Header.BorderSizePixel = 0
+Header.Parent = Main
 
-local Header = create("Frame", {
-    Size = UDim2.new(1, 0, 0, 48),
-    BackgroundColor3 = Color3.fromRGB(18, 42, 31),
-    BorderSizePixel = 0
-}, Main)
-
-corner(Header, 14)
-
-label(Header, "HNT OPTIMIZER", UDim2.new(1, -60, 1, 0),
-    UDim2.fromOffset(10, 0), 17)
-
-local Minimize = makeButton(
-    Header, "—", UDim2.fromOffset(35, 30),
-    UDim2.new(1, -43, 0, 9)
-)
-
-local Description = label(
-    Main,
-    "TỐI ƯU HIỆU NĂNG",
-    UDim2.new(1, 0, 0, 25),
-    UDim2.fromOffset(0, 54),
-    12
-)
-Description.TextColor3 = Color3.fromRGB(115, 210, 155)
+corner(Header, 13)
 
 label(
-    Main,
-    "Chọn mức tối ưu",
-    UDim2.new(1, -20, 0, 25),
-    UDim2.fromOffset(10, 87),
-    13
+    Header,
+    "HNT  |  OPTIMIZER V8",
+    UDim2.fromOffset(13, 0),
+    UDim2.fromOffset(220, 49),
+    COLORS.Green,
+    15
+).Font = Enum.Font.GothamBold
+
+local Minimize = button(
+    Header,
+    "—",
+    UDim2.new(1, -43, 0, 8),
+    UDim2.fromOffset(34, 32)
 )
 
-local levelButtons = {}
+--========================================================
+-- DRAG SYSTEM
+--========================================================
 
-local levels = {25, 50, 75}
+local function makeDraggable(object, dragArea)
 
-for i, percent in ipairs(levels) do
-    local button = makeButton(
-        Main,
-        percent .. "%",
-        UDim2.fromOffset(85, 38),
-        UDim2.fromOffset(20 + (i - 1) * 95, 119)
-    )
+    local dragging = false
+    local dragStart
+    local startPosition
+    local moved = false
 
-    levelButtons[percent] = button
+    dragArea.InputBegan:Connect(function(input)
 
-    button.Activated:Connect(function()
-        currentPercent = percent
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
 
-        for value, otherButton in pairs(levelButtons) do
-            otherButton.BackgroundColor3 =
-                value == percent
-                and Color3.fromRGB(25, 145, 85)
-                or Color3.fromRGB(25, 65, 48)
+            dragging = true
+            moved = false
+
+            dragStart = input.Position
+            startPosition = object.AbsolutePosition
+
         end
+    end)
 
-        Description.Text = "ĐÃ CHỌN MỨC " .. percent .. "%"
+    UIS.InputChanged:Connect(function(input)
+
+        if not dragging then return end
+
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            local delta = input.Position - dragStart
+
+            if math.abs(delta.X) + math.abs(delta.Y) > 4 then
+                moved = true
+            end
+
+            if moved then
+
+                local camera = workspace.CurrentCamera
+                if not camera then return end
+
+                local viewport = camera.ViewportSize
+                local size = object.AbsoluteSize
+
+                local x = math.clamp(
+                    startPosition.X + delta.X,
+                    0,
+                    viewport.X - size.X
+                )
+
+                local y = math.clamp(
+                    startPosition.Y + delta.Y,
+                    0,
+                    viewport.Y - size.Y
+                )
+
+                object.Position = UDim2.fromOffset(x, y)
+            end
+        end
+    end)
+
+    UIS.InputEnded:Connect(function(input)
+
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            dragging = false
+        end
     end)
 end
 
-levelButtons[25].BackgroundColor3 = Color3.fromRGB(25, 145, 85)
+makeDraggable(Main, Header)
 
-local Status = label(
-    Main,
-    "Trạng thái: Chưa tối ưu",
-    UDim2.new(1, -20, 0, 25),
-    UDim2.fromOffset(10, 166),
-    12
-)
-
-local Stats = label(
-    Main,
-    "Hiệu ứng: 0 | Khối: 0",
-    UDim2.new(1, -20, 0, 25),
-    UDim2.fromOffset(10, 192),
-    11
-)
-
-local Activate = makeButton(
-    Main,
-    "BẬT TỐI ƯU",
-    UDim2.new(1, -40, 0, 39),
-    UDim2.fromOffset(20, 228)
-)
-
-Activate.BackgroundColor3 = Color3.fromRGB(20, 125, 75)
-
-local Restore = makeButton(
-    Main,
-    "KHÔI PHỤC",
-    UDim2.new(1, -40, 0, 35),
-    UDim2.fromOffset(20, 274)
-)
-
-local Save = makeButton(
-    Main,
-    "LƯU",
-    UDim2.fromOffset(130, 28),
-    UDim2.fromOffset(20, 316)
-)
-
-local Load = makeButton(
-    Main,
-    "TẢI",
-    UDim2.fromOffset(130, 28),
-    UDim2.fromOffset(170, 316)
-)
-
---==================================================
+--========================================================
 -- FLOATING AVATAR
---==================================================
+--========================================================
 
-local Avatar = create("TextButton", {
-    Name = "HNT_Avatar",
-    Size = UDim2.fromOffset(55, 55),
-    Position = UDim2.new(0, 20, 0.5, 0),
-    BackgroundColor3 = Color3.fromRGB(13, 40, 28),
-    Text = "HNT",
-    TextColor3 = Color3.fromRGB(100, 255, 165),
-    Font = Enum.Font.GothamBlack,
-    TextSize = 15,
-    Visible = false
-}, ScreenGui)
+local Avatar = Instance.new("TextButton")
+Avatar.Name = "HNT_FloatingAvatar"
+Avatar.Size = UDim2.fromOffset(53, 53)
+Avatar.Position = UDim2.new(0.84, 0, 0.5, 0)
+Avatar.BackgroundColor3 = COLORS.Background
+Avatar.Text = "HNT"
+Avatar.TextColor3 = COLORS.Green
+Avatar.Font = Enum.Font.GothamBlack
+Avatar.TextSize = 17
+Avatar.Visible = false
+Avatar.Parent = GUI
 
-corner(Avatar, 50)
-stroke(Avatar, Color3.fromRGB(45, 220, 125), 2)
+corner(Avatar, 30)
+stroke(Avatar, COLORS.Green, 2)
+
+makeDraggable(Avatar, Avatar)
 
 Minimize.Activated:Connect(function()
     Main.Visible = false
@@ -245,171 +271,197 @@ Minimize.Activated:Connect(function()
 end)
 
 Avatar.Activated:Connect(function()
-    Avatar.Visible = false
     Main.Visible = true
+    Avatar.Visible = false
 end)
 
---==================================================
--- DRAG SUPPORT
---==================================================
+--========================================================
+-- LEVEL SELECTION
+--========================================================
 
-local function makeDraggable(frame, dragArea)
-    local dragging = false
-    local dragInput
-    local dragStart
-    local startPosition
+label(
+    Main,
+    "MỨC TỐI ƯU",
+    UDim2.fromOffset(14, 58),
+    UDim2.fromOffset(200, 20),
+    COLORS.Gray,
+    12
+)
 
-    dragArea.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
+local levelButtons = {}
 
-            dragging = true
-            dragStart = input.Position
-            startPosition = frame.Position
+for i, level in ipairs({25, 50, 75}) do
 
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                end
-            end)
-        end
-    end)
+    local b = button(
+        Main,
+        level .. "%",
+        UDim2.fromOffset(14 + (i - 1) * 101, 83),
+        UDim2.fromOffset(92, 37)
+    )
 
-    dragArea.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
+    levelButtons[level] = b
 
-    UIS.InputChanged:Connect(function(input)
-        if dragging and (
-            input == dragInput
-            or input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch
-        ) then
-            local delta = input.Position - dragStart
+    b.Activated:Connect(function()
 
-            frame.Position = UDim2.new(
-                startPosition.X.Scale,
-                startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale,
-                startPosition.Y.Offset + delta.Y
-            )
+        if busy then return end
+
+        selectedLevel = level
+
+        for _, v in ipairs({25, 50, 75}) do
+
+            local selected = v == selectedLevel
+
+            levelButtons[v].BackgroundColor3 =
+                selected and COLORS.Green or COLORS.Button
+
+            levelButtons[v].TextColor3 =
+                selected and COLORS.Background or COLORS.White
         end
     end)
 end
 
-makeDraggable(Main, Header)
-makeDraggable(Avatar, Avatar)
-
---==================================================
--- PASSWORD SCREEN
---==================================================
-
-local Lock = create("Frame", {
-    Name = "PasswordScreen",
-    Size = UDim2.fromOffset(300, 220),
-    Position = UDim2.new(0.5, -150, 0.5, -110),
-    BackgroundColor3 = Color3.fromRGB(10, 18, 14),
-    BorderSizePixel = 0,
-    Visible = true
-}, ScreenGui)
-
-corner(Lock, 15)
-stroke(Lock, Color3.fromRGB(35, 190, 115), 1.5)
+--========================================================
+-- CONFIGURATION
+--========================================================
 
 label(
-    Lock,
-    "HNT",
-    UDim2.new(1, 0, 0, 45),
-    UDim2.fromOffset(0, 24),
-    27
+    Main,
+    "QUẢN LÝ CẤU HÌNH",
+    UDim2.fromOffset(14, 132),
+    UDim2.fromOffset(200, 20),
+    COLORS.Gray
 )
 
-label(
-    Lock,
-    "FIX LAG",
-    UDim2.new(1, 0, 0, 25),
-    UDim2.fromOffset(0, 67),
-    15
+local Save = button(
+    Main,
+    "LƯU MỨC",
+    UDim2.fromOffset(14, 155),
+    UDim2.fromOffset(140, 31)
 )
 
-local PasswordBox = create("TextBox", {
-    Size = UDim2.new(1, -40, 0, 38),
-    Position = UDim2.fromOffset(20, 108),
-    BackgroundColor3 = Color3.fromRGB(25, 38, 31),
-    Text = "",
-    PlaceholderText = "NHẬP MẬT MÃ",
-    PlaceholderColor3 = Color3.fromRGB(150, 165, 155),
-    TextColor3 = Color3.fromRGB(255, 255, 255),
-    Font = Enum.Font.Gotham,
-    TextSize = 13,
-    ClearTextOnFocus = false
-}, Lock)
-
-corner(PasswordBox, 8)
-
-local Confirm = makeButton(
-    Lock,
-    "XÁC NHẬN",
-    UDim2.new(1, -40, 0, 35),
-    UDim2.fromOffset(20, 155)
+local Load = button(
+    Main,
+    "TẢI MỨC",
+    UDim2.fromOffset(166, 155),
+    UDim2.fromOffset(140, 31)
 )
 
-local PasswordMessage = label(
-    Lock,
-    "",
-    UDim2.new(1, -20, 0, 20),
-    UDim2.fromOffset(10, 190),
-    11
-)
+Save.Activated:Connect(function()
 
-local function checkPassword()
-    if isUnlocked then
-        return
-    end
+    if busy then return end
 
-    if PasswordBox.Text == ACCESS_PASSWORD then
-        isUnlocked = true
-        Lock.Visible = false
-        Main.Visible = true
-        PasswordMessage.Text = ""
-        PasswordBox.Text = ""
-    else
-        PasswordMessage.Text = "MẬT MÃ KHÔNG ĐÚNG"
-        PasswordMessage.TextColor3 = Color3.fromRGB(255, 90, 90)
-        PasswordBox.Text = ""
-    end
-end
+    savedLevel = selectedLevel
 
-Confirm.Activated:Connect(checkPassword)
+    Save.Text = "ĐÃ LƯU"
 
-PasswordBox.FocusLost:Connect(function(enterPressed)
-    if enterPressed then
-        checkPassword()
+    task.delay(1, function()
+        if Save.Parent then
+            Save.Text = "LƯU MỨC"
+        end
+    end)
+end)
+
+Load.Activated:Connect(function()
+
+    if busy then return end
+
+    selectedLevel = savedLevel
+
+    for _, v in ipairs({25, 50, 75}) do
+
+        local selected = v == selectedLevel
+
+        levelButtons[v].BackgroundColor3 =
+            selected and COLORS.Green or COLORS.Button
+
+        levelButtons[v].TextColor3 =
+            selected and COLORS.Background or COLORS.White
     end
 end)
 
---==================================================
--- PROTECTION CHECK
---==================================================
+--========================================================
+-- STATISTICS
+--========================================================
 
-local function isProtected(obj)
-    local current = obj
+local Status = label(
+    Main,
+    "Trạng thái: Sẵn sàng",
+    UDim2.fromOffset(14, 198),
+    UDim2.fromOffset(292, 20),
+    COLORS.Green
+)
+
+local EffectStats = label(
+    Main,
+    "Hiệu ứng đã ẩn: 0",
+    UDim2.fromOffset(14, 222),
+    UDim2.fromOffset(292, 18),
+    COLORS.Gray
+)
+
+local PartStats = label(
+    Main,
+    "Khối đã ẩn: 0",
+    UDim2.fromOffset(14, 243),
+    UDim2.fromOffset(292, 18),
+    COLORS.Gray
+)
+
+local CollisionStats = label(
+    Main,
+    "Va chạm tạm thời: 0",
+    UDim2.fromOffset(14, 264),
+    UDim2.fromOffset(292, 18),
+    COLORS.Gray
+)
+
+local ConfigStats = label(
+    Main,
+    "Cấu hình: Phiên hiện tại",
+    UDim2.fromOffset(14, 285),
+    UDim2.fromOffset(292, 18),
+    COLORS.Gray
+)
+
+local function updateStats()
+
+    EffectStats.Text =
+        "Hiệu ứng đã ẩn: " .. effectCount
+
+    PartStats.Text =
+        "Khối đã ẩn: " .. partCount
+
+    local collisionCount = 0
+
+    for _, record in pairs(partStates) do
+        if record.Object.Parent and record.Object.CanCollide then
+            collisionCount += 1
+        end
+    end
+
+    CollisionStats.Text =
+        "Khối đang giữ va chạm: " .. collisionCount
+end
+
+--========================================================
+-- PROTECTION
+--========================================================
+
+local function isProtected(inst)
+
+    local current = inst
 
     while current and current ~= game do
-        if Player.Character and current == Player.Character then
-            return true
-        end
 
         if current:IsA("Tool") then
             return true
         end
 
         if current:IsA("Model") then
+
             if current:FindFirstChildOfClass("Humanoid")
-            or current:FindFirstChildOfClass("AnimationController") then
+                or current:FindFirstChildOfClass("AnimationController") then
+
                 return true
             end
         end
@@ -420,49 +472,67 @@ local function isProtected(obj)
     return false
 end
 
---==================================================
+--========================================================
 -- EFFECT DETECTION
---==================================================
+--========================================================
 
-local function isEffect(obj)
-    return obj:IsA("ParticleEmitter")
-        or obj:IsA("Trail")
-        or obj:IsA("Beam")
-        or obj:IsA("Smoke")
-        or obj:IsA("Fire")
-        or obj:IsA("Sparkles")
-        or obj:IsA("Highlight")
-        or obj:IsA("PostEffect")
-        or obj:IsA("Atmosphere")
-        or obj:IsA("Clouds")
+local function isEffect(inst)
+
+    return
+        inst:IsA("ParticleEmitter")
+        or inst:IsA("Trail")
+        or inst:IsA("Beam")
+        or inst:IsA("Smoke")
+        or inst:IsA("Fire")
+        or inst:IsA("Sparkles")
+        or inst:IsA("Highlight")
+        or inst:IsA("PostEffect")
+        or inst:IsA("Atmosphere")
+        or inst:IsA("Clouds")
 end
 
-local function collectObjects()
+--========================================================
+-- COLLECT TARGETS
+--========================================================
+
+local function collectTargets()
+
     local effects = {}
     local parts = {}
     local seen = {}
 
-    local containers = {
-        Workspace,
+    local roots = {
+        workspace,
         Lighting
     }
 
-    for _, container in ipairs(containers) do
-        local descendants = container:GetDescendants()
+    for _, root in ipairs(roots) do
+
+        local descendants = root:GetDescendants()
 
         for i, obj in ipairs(descendants) do
-            if not seen[obj] and not isProtected(obj) then
+
+            if not seen[obj] then
+
                 seen[obj] = true
 
-                if isEffect(obj) then
-                    table.insert(effects, obj)
+                if not isProtected(obj) then
 
-                elseif obj:IsA("BasePart") then
-                    table.insert(parts, obj)
+                    if isEffect(obj) then
+
+                        table.insert(effects, obj)
+
+                    elseif obj:IsA("BasePart")
+                        and obj.Transparency < 1
+                        and obj.LocalTransparencyModifier < 0.999 then
+
+                        table.insert(parts, obj)
+
+                    end
                 end
             end
 
-            if i % 500 == 0 then
+            if i % CONFIG.ScanBatch == 0 then
                 task.wait()
             end
         end
@@ -471,237 +541,485 @@ local function collectObjects()
     return effects, parts
 end
 
---==================================================
+--========================================================
 -- RANDOM SELECTION
---==================================================
+-- No collision priority
+--========================================================
 
-local function chooseObjects(source, amount)
-    local result = {}
-    local pool = table.clone(source)
+local function shuffle(list)
 
-    amount = math.clamp(amount, 0, #pool)
+    local random = Random.new()
 
-    for i = 1, amount do
-        local index = math.random(i, #pool)
+    for i = #list, 2, -1 do
 
-        pool[i], pool[index] = pool[index], pool[i]
-        table.insert(result, pool[i])
+        local j = random:NextInteger(1, i)
+
+        list[i], list[j] = list[j], list[i]
     end
-
-    return result
 end
 
---==================================================
--- EFFECT BACKUP / HIDE / RESTORE
---==================================================
+--========================================================
+-- DETECT CURRENT SUPPORT
+--========================================================
 
-local function hideEffect(obj)
-    if not obj or not obj.Parent then
-        return
+local function getSupportPart()
+
+    local character = Player.Character
+    if not character then return nil end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    if not humanoid or not root then
+        return nil
     end
 
-    if obj:IsA("Atmosphere") then
-        if not originalEffects[obj] then
-            originalEffects[obj] = {
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character}
+    params.IgnoreWater = true
+
+    local result = workspace:Raycast(
+        root.Position,
+        Vector3.new(0, -8, 0),
+        params
+    )
+
+    if result and result.Instance:IsA("BasePart") then
+        return result.Instance
+    end
+
+    return nil
+end
+
+--========================================================
+-- HIDE EFFECT
+--========================================================
+
+local function hideEffect(obj)
+
+    local state
+
+    local success = pcall(function()
+
+        if obj:IsA("Atmosphere") then
+
+            state = {
                 Type = "Atmosphere",
                 Density = obj.Density,
                 Haze = obj.Haze,
                 Glare = obj.Glare
             }
-        end
 
-        obj.Density = 0
-        obj.Haze = 0
-        obj.Glare = 0
+            obj.Density = 0
+            obj.Haze = 0
+            obj.Glare = 0
 
-    elseif obj:IsA("Clouds") then
-        if not originalEffects[obj] then
-            originalEffects[obj] = {
+        elseif obj:IsA("Clouds") then
+
+            state = {
                 Type = "Clouds",
                 Cover = obj.Cover,
                 Density = obj.Density
             }
-        end
 
-        obj.Cover = 0
-        obj.Density = 0
+            obj.Cover = 0
+            obj.Density = 0
 
-    elseif obj:IsA("PostEffect")
-    or obj:IsA("ParticleEmitter")
-    or obj:IsA("Trail")
-    or obj:IsA("Beam")
-    or obj:IsA("Smoke")
-    or obj:IsA("Fire")
-    or obj:IsA("Sparkles")
-    or obj:IsA("Highlight") then
+        else
 
-        if originalEffects[obj] == nil then
-            originalEffects[obj] = {
+            state = {
                 Type = "Enabled",
-                Value = obj.Enabled
+                Enabled = obj.Enabled
             }
-        end
 
-        obj.Enabled = false
+            obj.Enabled = false
+        end
+    end)
+
+    if success and state then
+
+        table.insert(effectStates, {
+            Object = obj,
+            State = state
+        })
+
+        return true
     end
 
-    hiddenEffects[obj] = true
+    return false
 end
 
-local function hidePart(obj)
-    if not obj or not obj.Parent then
+--========================================================
+-- HIDE PART
+--========================================================
+
+local function hidePart(part)
+
+    local state
+
+    local success = pcall(function()
+
+        state = {
+            Transparency = part.LocalTransparencyModifier,
+            CanCollide = part.CanCollide,
+            CanTouch = part.CanTouch,
+            CanQuery = part.CanQuery
+        }
+
+        -- Hide locally.
+        part.LocalTransparencyModifier = 1
+
+        -- Disable physical contact for hidden parts.
+        -- Support surfaces are handled separately.
+        part.CanCollide = false
+        part.CanTouch = false
+
+    end)
+
+    if success and state then
+
+        partStates[part] = {
+            Object = part,
+            State = state
+        }
+
+        table.insert(hiddenParts, part)
+
+        return true
+    end
+
+    return false
+end
+
+--========================================================
+-- SUPPORT SURFACE MANAGEMENT
+--========================================================
+
+local function updateSupport()
+
+    if not active then return end
+
+    local newSupport = getSupportPart()
+
+    if newSupport == supportPart then
         return
     end
 
-    if originalParts[obj] == nil then
-        originalParts[obj] = obj.LocalTransparencyModifier
+    -- Release previous support.
+    if supportPart then
+
+        local oldRecord = partStates[supportPart]
+
+        if oldRecord and supportPart.Parent then
+
+            pcall(function()
+
+                supportPart.CanCollide =
+                    oldRecord.State.CanCollide
+
+                supportPart.CanTouch =
+                    oldRecord.State.CanTouch
+
+            end)
+        end
     end
 
-    obj.LocalTransparencyModifier = 1
-    hiddenParts[obj] = true
+    supportPart = nil
+
+    -- Enable collision only on the current support.
+    if newSupport then
+
+        local record = partStates[newSupport]
+
+        if record and newSupport.Parent then
+
+            pcall(function()
+
+                newSupport.CanCollide =
+                    record.State.CanCollide
+
+                newSupport.CanTouch =
+                    record.State.CanTouch
+
+            end)
+
+            supportPart = newSupport
+        end
+    end
 end
 
+-- Check support surfaces without rescanning Workspace.
+local supportConnection = RunService.Heartbeat:Connect(function(dt)
+
+    if not active then return end
+
+    supportTimer += dt
+
+    if supportTimer >= CONFIG.SupportCheckInterval then
+
+        supportTimer = 0
+
+        pcall(updateSupport)
+
+    end
+end)
+
+--========================================================
+-- RESTORE
+--========================================================
+
 local function restoreAll()
-    for obj, data in pairs(originalEffects) do
-        if obj and obj.Parent then
-            pcall(function()
-                if data.Type == "Atmosphere" then
-                    obj.Density = data.Density
-                    obj.Haze = data.Haze
-                    obj.Glare = data.Glare
 
-                elseif data.Type == "Clouds" then
-                    obj.Cover = data.Cover
-                    obj.Density = data.Density
+    active = false
+    supportPart = nil
 
-                elseif data.Type == "Enabled" then
-                    obj.Enabled = data.Value
-                end
-            end)
-        end
+    -- Restore effects.
+    for _, entry in ipairs(effectStates) do
+
+        pcall(function()
+
+            local obj = entry.Object
+            local state = entry.State
+
+            if not obj.Parent then return end
+
+            if state.Type == "Atmosphere" then
+
+                obj.Density = state.Density
+                obj.Haze = state.Haze
+                obj.Glare = state.Glare
+
+            elseif state.Type == "Clouds" then
+
+                obj.Cover = state.Cover
+                obj.Density = state.Density
+
+            else
+
+                obj.Enabled = state.Enabled
+
+            end
+        end)
     end
 
-    for obj, transparency in pairs(originalParts) do
-        if obj and obj.Parent then
-            pcall(function()
-                obj.LocalTransparencyModifier = transparency
-            end)
-        end
+    -- Restore parts.
+    for part, record in pairs(partStates) do
+
+        pcall(function()
+
+            if not part.Parent then return end
+
+            local state = record.State
+
+            part.LocalTransparencyModifier =
+                state.Transparency
+
+            part.CanCollide = state.CanCollide
+            part.CanTouch = state.CanTouch
+            part.CanQuery = state.CanQuery
+
+        end)
     end
 
-    table.clear(hiddenEffects)
+    table.clear(effectStates)
+    table.clear(partStates)
     table.clear(hiddenParts)
-    table.clear(originalEffects)
-    table.clear(originalParts)
 
     effectCount = 0
     partCount = 0
-    isOptimized = false
+    supportTimer = 0
 
-    Stats.Text = "Hiệu ứng: 0 | Khối: 0"
-    Status.Text = "Trạng thái: Đã khôi phục"
-    Activate.Text = "BẬT TỐI ƯU"
+    updateStats()
 end
 
---==================================================
--- OPTIMIZE
---==================================================
+--========================================================
+-- APPLY OPTIMIZATION
+--========================================================
 
-local function optimize()
-    if isOptimized then
-        restoreAll()
-    end
+local function applyOptimization()
 
-    Status.Text = "Đang quét..."
-    Activate.Text = "ĐANG XỬ LÝ"
+    if busy then return end
 
-    local effects, parts = collectObjects()
+    busy = true
 
-    local effectAmount = math.floor(#effects * currentPercent / 100 + 0.5)
-    local partAmount = math.floor(#parts * currentPercent / 100 + 0.5)
+    task.spawn(function()
 
-    local selectedEffects = chooseObjects(effects, effectAmount)
-    local selectedParts = chooseObjects(parts, partAmount)
+        local success, err = pcall(function()
 
-    for i, obj in ipairs(selectedEffects) do
-        pcall(function()
-            hideEffect(obj)
+            -- Restore previous configuration first.
+            if active then
+                restoreAll()
+            end
+
+            effectCount = 0
+            partCount = 0
+
+            Status.Text = "Trạng thái: Đang quét..."
+            Status.TextColor3 = COLORS.Green
+
+            -- Capture current support before changing collisions.
+            local initialSupport = getSupportPart()
+
+            -- Collect all eligible objects once.
+            local effects, parts = collectTargets()
+
+            -- Shuffle both groups independently.
+            shuffle(effects)
+            shuffle(parts)
+
+            local percentage = CONFIG.Levels[selectedLevel]
+
+            -- Mandatory percentages.
+            local effectTarget = math.floor(
+                #effects * percentage + 0.5
+            )
+
+            local partTarget = math.floor(
+                #parts * percentage + 0.5
+            )
+
+            Status.Text = "Trạng thái: Đang tối ưu..."
+
+            -- Effects.
+            for i = 1, effectTarget do
+
+                if effects[i] and hideEffect(effects[i]) then
+                    effectCount += 1
+                end
+
+                if i % CONFIG.ApplyBatch == 0 then
+                    updateStats()
+                    task.wait()
+                end
+            end
+
+            -- Parts.
+            for i = 1, partTarget do
+
+                local part = parts[i]
+
+                if part and part.Parent then
+
+                    if hidePart(part) then
+                        partCount += 1
+                    end
+                end
+
+                if i % CONFIG.ApplyBatch == 0 then
+                    updateStats()
+                    task.wait()
+                end
+            end
+
+            -- Keep current floor collision if it was selected.
+            if initialSupport and partStates[initialSupport] then
+
+                local record = partStates[initialSupport]
+
+                pcall(function()
+
+                    initialSupport.CanCollide =
+                        record.State.CanCollide
+
+                    initialSupport.CanTouch =
+                        record.State.CanTouch
+
+                end)
+
+                supportPart = initialSupport
+            end
+
+            active = true
+
+            updateStats()
+
+            Status.Text = string.format(
+                "Trạng thái: Đang hoạt động %d%%",
+                selectedLevel
+            )
+
+            Status.TextColor3 = COLORS.Green
+
         end)
 
-        if i % 100 == 0 then
-            task.wait()
+        if not success then
+
+            warn("[HNT V8]", err)
+
+            restoreAll()
+
+            Status.Text = "Lỗi - Đã khôi phục"
+            Status.TextColor3 = COLORS.Red
+
         end
-    end
 
-    for i, obj in ipairs(selectedParts) do
-        pcall(function()
-            hidePart(obj)
-        end)
+        busy = false
 
-        if i % 100 == 0 then
-            task.wait()
-        end
-    end
-
-    effectCount = #hiddenEffects
-    partCount = #hiddenParts
-
-    isOptimized = true
-
-    Stats.Text = "Hiệu ứng: " .. effectCount
-        .. " | Khối: " .. partCount
-
-    Status.Text = "Đã tối ưu " .. currentPercent .. "%"
-    Activate.Text = "TỐI ƯU LẠI"
+    end)
 end
 
---==================================================
--- BUTTON EVENTS
---==================================================
+--========================================================
+-- MAIN ACTION BUTTONS
+--========================================================
+
+local Activate = button(
+    Main,
+    "KÍCH HOẠT TỐI ƯU",
+    UDim2.fromOffset(14, 310),
+    UDim2.fromOffset(178, 32),
+    COLORS.Green
+)
+
+Activate.TextColor3 = COLORS.Background
+
+local Restore = button(
+    Main,
+    "KHÔI PHỤC",
+    UDim2.fromOffset(200, 310),
+    UDim2.fromOffset(106, 32)
+)
 
 Activate.Activated:Connect(function()
-    if not isUnlocked then
-        return
-    end
-
-    task.spawn(optimize)
+    applyOptimization()
 end)
 
 Restore.Activated:Connect(function()
-    if not isUnlocked then
-        return
-    end
 
-    restoreAll()
+    if busy then return end
+
+    busy = true
+
+    task.spawn(function()
+
+        Status.Text = "Trạng thái: Đang khôi phục..."
+
+        restoreAll()
+
+        Status.Text = "Trạng thái: Đã khôi phục"
+        Status.TextColor3 = COLORS.Green
+
+        busy = false
+    end)
 end)
 
-Save.Activated:Connect(function()
-    savedPercent = currentPercent
-    Status.Text = "Đã lưu mức " .. savedPercent .. "%"
-end)
+--========================================================
+-- INITIALIZE
+--========================================================
 
-Load.Activated:Connect(function()
-    currentPercent = savedPercent
+for _, level in ipairs({25, 50, 75}) do
 
-    for value, button in pairs(levelButtons) do
-        button.BackgroundColor3 =
-            value == currentPercent
-            and Color3.fromRGB(25, 145, 85)
-            or Color3.fromRGB(25, 65, 48)
-    end
+    local selected = level == selectedLevel
 
-    Status.Text = "Đã tải mức " .. currentPercent .. "%"
-end)
+    levelButtons[level].BackgroundColor3 =
+        selected and COLORS.Green or COLORS.Button
 
---==================================================
--- RESPAWN PROTECTION
---==================================================
+    levelButtons[level].TextColor3 =
+        selected and COLORS.Background or COLORS.White
+end
 
-Player.CharacterAdded:Connect(function()
-    -- Không tự động quét hoặc ẩn nhân vật mới.
-    -- Nhân vật luôn được bảo vệ khỏi hệ thống tối ưu.
-end)
+updateStats()
 
---==================================================
--- END V8.1
---==================================================
+print("[HNT Optimizer V8] Initialized successfully")
+print("[HNT Optimizer V8] Android + PC")
+print("[HNT Optimizer V8] Local optimization ready")
